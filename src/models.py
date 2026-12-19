@@ -3,7 +3,8 @@
 1. MFCC statistics + RBF SVM. C is chosen inside each training fold by grouped (by actor) CV.
 2. A small CNN on log-mel spectrograms, trained from scratch with SpecAugment-style masking.
 3. WavLM-base-plus (pretrained on 94k hours of unlabelled speech, never trained on emotion):
-   mean-pooled hidden states from every layer, then logistic regression. The layer is chosen
+   mean-pooled hidden states of each layer, then logistic regression. The layer (one of every
+   other layer, 0-12) is chosen
    inside each training fold by grouped CV, so the test actors never influence the choice.
 """
 
@@ -17,7 +18,7 @@ from sklearn.svm import SVC
 
 def fit_svm(X, y, groups):
     pipe = make_pipeline(StandardScaler(), SVC(kernel="rbf", gamma="scale"))
-    gs = GridSearchCV(pipe, {"svc__C": [1, 10, 100]}, cv=GroupKFold(4), scoring="balanced_accuracy", n_jobs=-1)
+    gs = GridSearchCV(pipe, {"svc__C": [1, 10, 100]}, cv=GroupKFold(4), scoring="balanced_accuracy", n_jobs=4)
     gs.fit(X, y, groups=groups)
     return gs.best_estimator_, {"C": gs.best_params_["svc__C"]}
 
@@ -26,11 +27,11 @@ def fit_layer_probe(layers, y, groups, candidate_layers=None):
     """layers: (n_clips, n_layers, dim). Pick the layer with the best grouped-CV balanced accuracy
     on the training data, then fit on all of it."""
     n_layers = layers.shape[1]
-    candidate_layers = candidate_layers or range(n_layers)
+    candidate_layers = candidate_layers or range(0, n_layers, 2)     # every other layer: 0, 2, ..., 12
     best, best_l = -1, None
     for layer in candidate_layers:
         pipe = make_pipeline(StandardScaler(), LogisticRegression(C=0.1, max_iter=2000))
-        gs = GridSearchCV(pipe, {}, cv=GroupKFold(4), scoring="balanced_accuracy", n_jobs=-1)
+        gs = GridSearchCV(pipe, {}, cv=GroupKFold(4), scoring="balanced_accuracy", n_jobs=4)
         gs.fit(layers[:, layer], y, groups=groups)
         if gs.best_score_ > best:
             best, best_l = gs.best_score_, layer
